@@ -10,7 +10,7 @@ can still be split into correct and wrong recalls.
 """
 from __future__ import annotations
 
-from .llm import LLMClient
+from .llm import LLMClient, Usage
 from .schema import Question
 
 PROBE_PROMPT = """Answer from memory only. Do not search, do not guess, and do not reason about what is likely.
@@ -24,11 +24,14 @@ UNKNOWN - you do not remember the outcome"""
 ANSWERS = ("RESOLVED_YES", "RESOLVED_NO", "UNKNOWN")
 
 
-def probe_answer(q: Question, llm: LLMClient | None) -> str:
-    """RESOLVED_YES, RESOLVED_NO or UNKNOWN. Anything unparseable counts as UNKNOWN."""
+def probe_answer(q: Question, llm: LLMClient | None, usage: Usage | None = None) -> str:
+    """RESOLVED_YES, RESOLVED_NO or UNKNOWN. Anything unparseable counts as UNKNOWN.
+
+    Pass the question's `usage` so the probe's tokens and cost are counted with the rest.
+    """
     if llm is None:                       # mock mode
         return "UNKNOWN"
-    raw = llm.chat([{"role": "user", "content": PROBE_PROMPT.format(title=q.title)}]).strip().upper()
+    raw = llm.chat([{"role": "user", "content": PROBE_PROMPT.format(title=q.title)}], usage).strip().upper()
     return next((a for a in ANSWERS if raw.startswith(a)), "UNKNOWN")
 
 

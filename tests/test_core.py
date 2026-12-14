@@ -144,7 +144,7 @@ def test_probe_flags_claimed_recall_whatever_the_outcome():
 
     class Fake:
         def __init__(self, reply): self.reply = reply
-        def chat(self, messages): return self.reply
+        def chat(self, messages, usage=None): return self.reply
 
     q = Question(id="q", title="t", cutoff=CUT, resolved_at=CUT, outcome=1)
     assert probe_answer(q, Fake("resolved_no.")) == "RESOLVED_NO" and memorization_probe(q, Fake("RESOLVED_NO"))  # wrong recall is flagged too
@@ -189,3 +189,75 @@ def test_platt_fixes_overconfidence():
     fixed = apply_platt(overconf, a, b)
     assert 0.2 < a < 0.5                                                   # learns to shrink by ~1/3
     assert ((fixed - y) ** 2).mean() < ((overconf - y) ** 2).mean()
+
+
+class _PriceResp:
+    def __init__(self, payload=None, fail=False):
+        self.payload, self.fail = payload, fail
+
+    def raise_for_status(self):
+        if self.fail:
+            import requests
+            raise requests.HTTPError("503")
+
+    def json(self):
+        return self.payload
+
+
+def test_market_price_is_taken_before_the_cutoff(monkeypatch):
+    import fbench.questions as qmod
+    cut = int(CUT.timestamp())
+    asked = []
+
+    def fake_get(url, params, timeout):
+        asked.append(params["as_of"])
+        if params["as_of"] == cut - 1:            # last bucket starts before the cutoff but ends after it
+            return _PriceResp({"data": [{"timestamp": cut - 100, "price": 0.9, "resolution_seconds": 300}]})
+        return _PriceResp({"data": [{"timestamp": cut - 400, "price": 0.6, "resolution_seconds": 300}]})
+
+    monkeypatch.setattr(qmod.requests, "get", fake_get)
+    assert qmod.market_price_at("tok", CUT) == 0.6          # the straddling bucket is not used
+    assert asked == [cut - 1, cut - 101]
+    monkeypatch.setattr(qmod.requests, "get", lambda url, **kw: _PriceResp(fail=True))
+    assert qmod.market_price_at("tok", CUT) is None          # no price is better than a wrong one
+    monkeypatch.setattr(qmod.requests, "get", lambda url, **kw: _PriceResp({"data": []}))
+    assert qmod.market_price_at("tok", CUT) is None
+
+
+def test_fetch_adds_market_price_for_the_yes_token(monkeypatch):
+    import fbench.questions as qmod
+
+    class Resp:
+        def raise_for_status(self): pass
+        def json(self): return [_market(clobTokenIds='["yes-tok", "no-tok"]'), _market(id="2", events=[{"id": "e2"}])]
+
+    monkeypatch.setattr(qmod.requests, "get", lambda url, **kw: Resp())
+    seen = []
+    monkeypatch.setattr(qmod, "market_price_at", lambda tok, at: seen.append((tok, at)) or 0.42)
+    qs = qmod.fetch_polymarket_resolved(limit=10)
+    assert [q.market_prob_at_cutoff for q in qs] == [0.42, None]       # second market has no token ids
+    assert seen == [("yes-tok", qs[0].cutoff)]
+    assert qmod.fetch_polymarket_resolved(limit=10, with_market_price=False)[0].market_prob_at_cutoff is None
+
+
+def test_probe_cost_is_counted():
+    from fbench.leakage import probe_answer
+    from fbench.llm import Usage
+    from fbench.schema import Question
+
+    class Fake:
+        def chat(self, messages, usage=None):
+            usage.calls += 1
+            usage.cost_usd += 0.001
+            return "UNKNOWN"
+
+    u = Usage()
+    probe_answer(Question(id="q", title="t", cutoff=CUT, resolved_at=CUT, outcome=1), Fake(), u)
+    assert u.calls == 1 and u.cost_usd == 0.001
+
+
+def test_strict_text_guard_is_opt_in():
+    doc = Evidence(url="r", title="Smith wins the election", published_at=datetime(2026, 5, 20, tzinfo=UTC))
+    assert len(PointInTimeSearch(CUT, offline_docs=[doc]).search("smith")) == 1
+    strict = PointInTimeSearch(CUT, offline_docs=[doc], strict_text_check=True)
+    assert strict.search("smith") == [] and strict.guard.dropped == 1

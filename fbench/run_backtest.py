@@ -48,12 +48,13 @@ log = logging.getLogger("fbench.run")
 
 
 def run_one(agent, q: Question, run_id: str, mock: bool, probe_llm: LLMClient | None,
-            store: EvidenceStore | None = None, frozen: bool = False) -> ForecastRecord | None:
+            store: EvidenceStore | None = None, frozen: bool = False,
+            strict_text_check: bool = False) -> ForecastRecord | None:
     searcher = PointInTimeSearch(q.cutoff, offline_docs=offline_docs_for(q) if mock else None,
-                                 store=store, frozen=frozen)
+                                 store=store, frozen=frozen, strict_text_check=strict_text_check)
     try:
         res = agent.run(q, searcher)
-        recalled = probe_answer(q, probe_llm)
+        recalled = probe_answer(q, probe_llm, res.usage)     # the probe's tokens count toward this question
     except Exception as e:                       # one bad question must not kill a 500-question run
         log.error("question %s failed: %s: %s", q.id, type(e).__name__, e)
         return None
@@ -86,6 +87,10 @@ def main() -> None:
     ap.add_argument("--frozen", action="store_true", help="replay evidence snapshots only, never call the news API")
     ap.add_argument("--no-evidence", action="store_true", help="control arm: forecast model only, no search at all")
     ap.add_argument("--max-per-event", type=int, default=1, help="Polymarket only: markets kept per event (correlated questions)")
+    ap.add_argument("--no-market-price", action="store_true",
+                    help="Polymarket only: skip fetching the market price at the cutoff (the market baseline)")
+    ap.add_argument("--strict-text-guard", action="store_true",
+                    help="also drop pre-cutoff documents whose title reads like a result")
     ap.add_argument("--out", default="runs")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format='{"ts":"%(asctime)s","lvl":"%(levelname)s","src":"%(name)s","msg":"%(message)s"}')
@@ -93,7 +98,8 @@ def main() -> None:
     model_cutoff = datetime.fromisoformat(args.model_cutoff).replace(tzinfo=timezone.utc) if args.model_cutoff else None
     qs = (load_jsonl(args.questions) if args.questions
           else fetch_polymarket_resolved(args.polymarket or 30, resolved_after=model_cutoff,
-                                         max_per_event=args.max_per_event))
+                                         max_per_event=args.max_per_event,
+                                         with_market_price=not args.no_market_price))
     if model_cutoff:
         qs = filter_after_model_cutoff(qs, model_cutoff)
     if not qs:
@@ -108,7 +114,8 @@ def main() -> None:
         fp = tuple(float(x) for x in args.forecast_price.split(","))
         research = LLMClient(model=args.research_model, provider=args.provider, price_per_mtok=rp, cache=cache)
         forecast = LLMClient(model=args.forecast_model, provider=args.provider, price_per_mtok=fp, cache=cache)
-        probe_llm = LLMClient(model=args.forecast_model, provider=args.provider, temperature=0.0, cache=cache)
+        probe_llm = LLMClient(model=args.forecast_model, provider=args.provider, temperature=0.0,
+                              price_per_mtok=fp, cache=cache)
         agent = (NoEvidenceForecaster(forecast, n_samples=args.samples) if args.no_evidence
                  else OpenForecaster(research, forecast, n_samples=args.samples))
 
@@ -117,7 +124,8 @@ def main() -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
 
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        results = list(pool.map(lambda q: run_one(agent, q, run_id, args.mock, probe_llm, store, args.frozen), qs))
+        results = list(pool.map(lambda q: run_one(agent, q, run_id, args.mock, probe_llm, store, args.frozen,
+                                                  args.strict_text_guard), qs))
     records = [r for r in results if r is not None]
     log.info("run %s: %d/%d questions succeeded", run_id, len(records), len(qs))
     if not records:                              # every question failed: that is a broken run, not a result
@@ -135,7 +143,8 @@ def main() -> None:
     summary.update({"run_id": run_id, "model_id": agent.model_id, "failed_questions": len(qs) - len(records),
                     "config": vars(args), "cache_hits": cache.hits, "cache_misses": cache.misses})
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
-    plot_reliability(records, str(run_dir / "reliability.png"))
+    if scored:                                   # same questions as the headline score: memorised ones left out
+        plot_reliability(scored, str(run_dir / "reliability.png"))
     print(json.dumps(summary, indent=2, default=str))
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -11,7 +12,9 @@ import requests
 from .schema import Question
 
 GAMMA_URL = "https://gamma-api.polymarket.com/markets"
+PRICE_HISTORY_URL = "https://data-api.polymarket.com/v2/prices-history"
 PAGE = 100          # the API returns at most 100 markets per request
+log = logging.getLogger("fbench.questions")
 
 
 def load_jsonl(path: str | Path) -> list[Question]:
@@ -59,11 +62,45 @@ def market_to_question(m: dict, horizon_days: int = 7, min_volume: float = 50_00
             cutoff=resolved - timedelta(days=horizon_days),
             resolved_at=resolved,
             outcome=1 if prices[0] > 0.5 else 0,
-            # TODO: fill from the CLOB price history endpoint at `cutoff`
-            market_prob_at_cutoff=None,
+            market_prob_at_cutoff=None,      # filled by market_price_at, which needs a network call
         )
     except (KeyError, ValueError, TypeError):
         return None
+
+
+def yes_token_id(m: dict) -> str | None:
+    """Token of the "Yes" outcome. `clobTokenIds` is in the same order as `outcomes`."""
+    try:
+        ids = json.loads(m.get("clobTokenIds") or "[]")
+    except (ValueError, TypeError):
+        return None
+    return str(ids[0]) if ids else None
+
+
+def market_price_at(token_id: str, at: datetime, attempts: int = 3) -> float | None:
+    """Market probability of YES at `at`, for the crowd baseline. None when it cannot be known.
+
+    The baseline must be taken at the cutoff too, or the baseline itself leaks. `as_of` returns
+    the last price bucket starting before `at`; a bucket that ends after `at` can contain later
+    trades, so the query is repeated just before that bucket until a whole bucket is before `at`.
+    """
+    as_of = int(at.timestamp()) - 1
+    for _ in range(attempts):
+        try:
+            resp = requests.get(PRICE_HISTORY_URL, params={"token_id": token_id, "as_of": as_of}, timeout=30)
+            resp.raise_for_status()
+            points = resp.json().get("data") or []
+        except (requests.RequestException, ValueError) as e:
+            log.warning("market price for %s unavailable: %s", token_id, e)
+            return None
+        if not points:
+            return None
+        p = max(points, key=lambda x: x["timestamp"])
+        start, length = int(p["timestamp"]), int(p.get("resolution_seconds") or 0)
+        if start + length <= at.timestamp():
+            return float(p["price"])
+        as_of = start - 1
+    return None
 
 
 def event_key(m: dict) -> str:
@@ -74,7 +111,7 @@ def event_key(m: dict) -> str:
 
 def fetch_polymarket_resolved(limit: int = 50, horizon_days: int = 7, min_volume: float = 50_000,
                               resolved_after: datetime | None = None, max_pages: int = 10,
-                              max_per_event: int = 1) -> list[Question]:
+                              max_per_event: int = 1, with_market_price: bool = True) -> list[Question]:
     """Pull closed binary markets, largest first, and set the cutoff `horizon_days` before resolution.
 
     The cutoff is the key design choice: the agent is asked to forecast as if it
@@ -83,6 +120,8 @@ def fetch_polymarket_resolved(limit: int = 50, horizon_days: int = 7, min_volume
     training cutoff); without it the largest markets are old ones the model has seen.
     `max_per_event` keeps only the largest markets of each event, so that one event with
     dozens of near-certain NO markets does not dominate the question set.
+    `with_market_price` adds the market's own probability at the cutoff (one extra request per
+    question), so the market can be scored as a baseline.
     """
     out: list[Question] = []
     per_event: dict[str, int] = {}
@@ -101,6 +140,8 @@ def fetch_polymarket_resolved(limit: int = 50, horizon_days: int = 7, min_volume
             if per_event.get(event_key(m), 0) >= max_per_event:
                 continue
             per_event[event_key(m)] = per_event.get(event_key(m), 0) + 1
+            if with_market_price and (token := yes_token_id(m)):
+                q = q.model_copy(update={"market_prob_at_cutoff": market_price_at(token, q.cutoff)})
             out.append(q)
             if len(out) >= limit:
                 return out

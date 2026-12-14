@@ -147,13 +147,15 @@ class PointInTimeSearch:
     """
 
     def __init__(self, cutoff: datetime, backend=gdelt_search, offline_docs: list[Evidence] | None = None,
-                 store: EvidenceStore | None = None, frozen: bool = False):
+                 store: EvidenceStore | None = None, frozen: bool = False, strict_text_check: bool = False):
         self.cutoff = cutoff
         self.backend = backend
         self.offline_docs = offline_docs
         self.store = store
         self.frozen = frozen          # frozen=True: never hit the live backend (pure replay)
-        self.guard = LeakageGuard(cutoff)
+        # strict_text_check also drops pre-cutoff titles that read like a result ("wins the", "confirmed that").
+        # Off by default: GDELT gives titles only, and the pattern drops many harmless headlines too.
+        self.guard = LeakageGuard(cutoff, strict_text_check=strict_text_check)
         self.seen: list[Evidence] = []
         self._urls: set[str] = set()
 

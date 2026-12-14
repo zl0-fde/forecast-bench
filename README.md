@@ -74,8 +74,8 @@ python -m fbench.run_backtest --polymarket 30 --research-model <model> --forecas
 # 5) 多模型对比（置信区间 + 配对检验）
 python -m fbench.compare_runs runs/<run_a> runs/<run_b> > leaderboard.md
 
-# 6) 实时预测 API（FORECAST_MODEL=claude-haiku-5-5 也可以）
-uvicorn server:app --port 8000
+# 6) 实时预测 API（研究和预测模型分别用 RESEARCH_MODEL、FORECAST_MODEL 指定，默认 qwen2.5:7b）
+FORECAST_MODEL=claude-haiku-5-5 RESEARCH_MODEL=claude-sonnet-5-5 uvicorn server:app --port 8000
 curl -X POST localhost:8000/forecast -H 'content-type: application/json' -d '{"title":"Will X happen by 2027-01-31?"}'
 ```
 
@@ -117,7 +117,8 @@ curl -X POST localhost:8000/forecast -H 'content-type: application/json' -d '{"t
 - [ ] 用真实模型跑第一轮回测并公布结果（包括跑得不好的题）：无证据对照组已跑，带证据的还没跑
 - [x] 对照组：同一个模型、同一批题，去掉证据再跑一次（`--no-evidence`）
 - [x] 选题去相关：同一个事件默认只取成交量最大的一个市场（`--max-per-event`）
-- [ ] 从 Polymarket CLOB 价格历史填 `market_prob_at_cutoff`，跟市场价格对比
+- [x] 取 cutoff 时刻的 Polymarket 市场价格（`market_prob_at_cutoff`），作为市场基线；`--no-market-price` 可以关掉
+- [ ] 给 `data/polymarket_resolved_after_2026-08-01.jsonl` 补上市场价格，重新计算对照组的市场基线
 - [ ] 多模型排行榜：Brier、成本、延迟（Claude / OpenAI / Qwen / Llama / DeepSeek）
 - [ ] 定时任务每周对未结算问题锁定预测（`score_ledger` 已实现打分）
 - [ ] OpenTelemetry 导出到 Langfuse / Phoenix（都是开源可自托管）
