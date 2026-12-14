@@ -7,7 +7,7 @@ A non-empty value in `.env` takes precedence over the same variable in the envir
 the project's own file is the more specific setting, and a stale key left in the shell
 or the system environment would otherwise win silently.
 
-`.env` is git-ignored; `.env.example` lists the names and is the file to commit.
+`.env` is git-ignored; README lists the variable names.
 """
 from __future__ import annotations
 

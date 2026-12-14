@@ -61,7 +61,7 @@ python -m fbench.run_backtest --polymarket 30 \
   --model-cutoff 2024-09-01          # keep only questions resolved after the model's training cutoff
 
 # 3) Claude / OpenAI (provider detected from the model name; override with --provider)
-cp .env.example .env                # put ANTHROPIC_API_KEY or OPENAI_API_KEY in .env (.env is git-ignored)
+# create .env with ANTHROPIC_API_KEY or OPENAI_API_KEY (.env is git-ignored)
 python -m fbench.run_backtest --polymarket 30 \
   --research-model claude-sonnet-5-5 --forecast-model claude-haiku-5-5 \
   --research-price 2,10 --forecast-price 0.1,0.5 --model-cutoff <training-cutoff-date>
@@ -82,7 +82,7 @@ curl -X POST localhost:8000/forecast -H 'content-type: application/json' -d '{"t
 
 > `data/sample_questions.jsonl` is **synthetic** and only exercises the pipeline; mock-mode scores mean nothing.
 
-Settings (API keys, Claude effort, concurrency, news-search interval, live API) live in `.env`; `.env.example` lists them all. A non-empty value in `.env` takes precedence over the same variable in your environment.
+Settings (API keys, Claude effort, concurrency, news-search interval, live API) live in `.env`, one `NAME=value` per line: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `LLM_BASE_URL` and `LLM_API_KEY` (any OpenAI-compatible host), `ANTHROPIC_EFFORT` (low to max, default low), `LLM_MAX_CONCURRENCY` (default 4), `GDELT_MIN_INTERVAL` (seconds between news searches, default 6), and for `server.py` `FORECAST_MODEL`, `RESEARCH_MODEL`, `LLM_PROVIDER` and `API_KEY`. Empty values are ignored. A non-empty value in `.env` takes precedence over the same variable in your environment.
 
 See **[DESIGN.md](DESIGN.md)** for the design trade-offs, leakage defences, evaluation method and failure modes in detail.
 
