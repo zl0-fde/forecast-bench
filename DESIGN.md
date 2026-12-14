@@ -1,111 +1,111 @@
-# 设计说明：forecast-bench
+# Design notes: forecast-bench
 
-这份文档说明主要的设计取舍、防泄露措施、评测方法和已知的失败模式。安装和用法见 [README.md](README.md)。
-
----
-
-## 1. 系统全貌
-
-1. **输入**：已经结算的问题。为每道题设一个 `cutoff`，取实际结算前 N 天。
-2. **Agent**：一个 LangGraph 图，`plan ⇄ search → brief → forecast`。search 这一步经过 **Guard** 过滤，结果存成 **证据快照**。
-3. **输出和评测**：每次运行写 `trace.jsonl`，然后评测（Brier 加置信区间、配对检验、Murphy 分解、校准），最后生成 leaderboard。
-4. **线上**：FastAPI 接口给出预测，带时间戳锁定写入 ledger，问题结算后再打分，形成一份公开的预测记录。
+This document covers the main design trade-offs, the leakage defences, the evaluation method and the known failure modes. For installation and usage, see [README.md](README.md).
 
 ---
 
-## 2. 关键设计取舍
+## 1. Overview
 
-| 决策 | 原因 | 没有采用的方案 |
+1. **Input**: questions that have already resolved. Each question gets a `cutoff` N days before its actual resolution.
+2. **Agent**: a LangGraph graph, `plan ⇄ search → brief → forecast`. Search goes through the **Guard**, and its results are stored as **evidence snapshots**.
+3. **Output and evaluation**: each run writes `trace.jsonl`, then evaluates it (Brier with confidence intervals, paired tests, Murphy decomposition, calibration) and produces a leaderboard.
+4. **Live**: a FastAPI endpoint returns forecasts, each locked into a ledger with a timestamp and scored once the question resolves, which builds a public track record.
+
+---
+
+## 2. Key design trade-offs
+
+| Decision | Why | Rejected alternative |
 |---|---|---|
-| **LangGraph 状态机**，节点里让模型返回 JSON 查询列表，不用原生 function calling | 循环次数和退出条件写在图里，可以测试，也可以可视化。小模型的 function calling 不稳定，返回 JSON 列表很稳定 | ReAct 自由循环：轮数不受控，成本和延迟会失控 |
-| **证据快照**，不只是缓存 LLM 调用 | 新闻 API 的结果会随时间变化（重新索引、删文）。只缓存 LLM 调用的话，重跑时输入已经变了 | 每次实时搜索：不可复现，模型之间的对比不公平 |
-| **快照命中时 Guard 照样执行** | 缓存本身也是一条可能泄露的路径，防线不能留旁路 | 只在写入时过滤：以后改了 cutoff 逻辑，旧缓存就会漏过去 |
-| **配对比较**，不比较两个独立均值 | 题目之间难度差别很大，配对可以消掉难度带来的方差，40 道题也能得出结论 | 对两个均值各算置信区间：区间互相重叠，什么也说明不了 |
-| **多次采样取中位数**，同时记录样本分布 | 中位数不怕偶尔一次离谱的采样。样本分布很宽，说明模型自己也没把握 | 取均值：一个 0.99 就能把结果拉偏 |
+| **LangGraph state machine**; nodes ask the model for a JSON list of queries instead of native function calling | The number of rounds and the exit conditions live in the graph, so they can be tested and visualised. Small models are unreliable at function calling but reliable at returning a JSON list | Free-form ReAct loop: the number of rounds is uncontrolled, and cost and latency run away |
+| **Evidence snapshots**, not just an LLM call cache | News API results change over time (re-indexing, deleted articles). With only the LLM calls cached, a rerun already has different inputs | Live search every time: not reproducible, and model comparisons are unfair |
+| **The Guard runs on snapshot hits too** | The cache is another path through which a leak could enter; the defence must have no bypass | Filtering only on write: once the cutoff logic changes, the old cache leaks through |
+| **Paired comparison**, not two independent means | Question difficulty varies a lot; pairing removes that variance, so even 40 questions can support a conclusion | Separate confidence intervals for two means: they overlap and say nothing |
+| **Median of several samples**, with the spread recorded | The median is robust to an occasional wild sample; a wide spread means the model itself is unsure | The mean: a single 0.99 skews it |
 
 ---
 
-## 3. 防泄露
+## 3. Leakage defences
 
-**三层防线**
-1. **检索层**：API 只查 `[cutoff-30d, cutoff)` 这个窗口，Guard 再按发布时间检查一遍，因为 API 不一定严格遵守时间窗。发布时间正好等于 cutoff 的文档也丢掉。
-2. **模型层**：用 `--model-cutoff` 只保留在模型训练截止之后才结算的题。检索过滤挡不住已经写进权重里的信息。
-3. **审计层：记忆探测**。不给任何检索结果，直接问模型记不记得这道题怎么结算的，只能回答 RESOLVED_YES、RESOLVED_NO 或 UNKNOWN。只要模型声称记得就标记，不管它说得对不对。如果只标记答对的题，就等于按结果挑题，会把模型碰巧猜对的题从主分数里拿掉。被标记的题不计入主分数，单独报告，原始回答保留在 trace 里。
+**Three layers**
+1. **Retrieval**: the API is queried only for the window `[cutoff − 30d, cutoff)`, and the Guard re-checks each document's publication time, because the API does not always respect the window. A document published exactly at the cutoff is dropped too.
+2. **Model**: `--model-cutoff` keeps only questions that resolved after the model's training cutoff. Retrieval filtering cannot remove what is already in the weights.
+3. **Audit: memorisation probe**. With no retrieval at all, the model is asked whether it remembers how the question resolved, and may answer only RESOLVED_YES, RESOLVED_NO or UNKNOWN. A question is flagged whenever the model claims to remember, whether or not the claim is right. Flagging only correct recalls would select questions by their outcome and remove exactly the ones the model happened to guess right. Flagged questions are excluded from the headline score and reported separately; the raw answer stays in the trace.
 
-**还没解决的问题**
-- GDELT 的时间戳是"被收录的时间"，和发布时间不完全一样。文章发布以后也可能被**修改**。
-- **选题偏差**：Polymarket 上成交量高的题目不能代表所有现实问题，分数不能直接外推。这些题目之间还高度相关，比如同一届世界杯每支球队各有一道题，几乎全部结算为 NO，基准率基线会很强，题目数量也不等于独立样本数。
-- **cutoff 要按实际结算时间算**：`endDate` 只是计划结束时间。2026-12-01 抽查了 93 个高成交量的 Yes/No 市场（计划在 2026-07-01 之后结束），其中 68 个在计划结束之前就关闭了。如果按 `endDate` 往前推 7 天，cutoff 可能已经晚于结果公开的时间。现在的做法是取计划结束和实际关闭中较早的那个。
-- 记忆探测只能抓到模型记得很清楚的情况，抓不到**部分记忆**（比如"大概知道降息了"）。更强的做法是比较模型在训练截止前后两组题上的表现差异。
-- 拿市场价格做对比时，价格本身也必须取 **cutoff 时刻**的值，否则基线也泄露了。现在的做法：从 Polymarket 价格历史接口（`data-api.polymarket.com/v2/prices-history`）取 cutoff 之前最后一个完整的价格区间。如果最后一个区间跨过了 cutoff，就往前再取一个。取不到价格时记为空，不拿一个可能泄露的价格充数。
-- **文本检查默认关闭**：`--strict-text-guard` 会再丢掉 cutoff 之前、但标题读起来像结果的文档（比如"wins the""confirmed that"）。GDELT 只返回标题，而且这个规则也会误删很多正常的标题，所以默认不开，需要更保守的时候再打开。
-
----
-
-## 4. 评测方法
-
-- **用 Brier，不用准确率**：准确率不奖励校准，说 51% 和说 99% 一样算"对"。Brier 是严格适当的评分规则（proper scoring rule），只有如实报告自己的判断才能拿到最好的分数。
-- **同时报告 log loss**：它对过度自信惩罚更重，说 99% 却错了，代价非常大。两个指标一起看。
-- **Murphy 分解**：Brier ≈ 可靠性 − 分辨力 + 不确定性。它能区分两种情况：模型差是因为校准不好（可以事后修正），还是因为根本分不清（要改 agent 本身）。
-- **交叉拟合的 Platt scaling**：如果校准后 Brier 大幅下降，问题出在过度自信，而不是缺少信息。用交叉拟合，是因为在同一批题上又拟合又打分等于作弊。
-- **三条基线**：抛硬币（0.25）、基准率、**cutoff 时刻的市场价格**（`market_brier`，只在有价格的题上计算）。打败抛硬币很容易，接近市场价格才有意义。LLM agent 要打败流动性好的预测市场是很难的。
+**Open problems**
+- GDELT's timestamp is the time an article was *seen*, which is not exactly its publication time. Articles can also be **edited** after publication.
+- **Selection bias**: high-volume Polymarket questions do not represent all real-world questions, so scores do not generalise directly. The questions are also highly correlated: one World Cup produces a question per team, almost all resolving NO, which makes the base-rate baseline strong and means the number of questions is not the number of independent samples.
+- **The cutoff must be measured from the actual resolution**: `endDate` is only the scheduled end. A check on 2026-12-01 of 93 high-volume Yes/No markets (scheduled to end after 2026-07-01) found 68 that closed before their scheduled end. Taking the cutoff as `endDate` minus 7 days could put it after the outcome was public. The cutoff is now taken from the earlier of the scheduled end and the actual close.
+- The memorisation probe only catches clear recall, not **partial memory** ("I think rates were cut"). A stronger test compares the model's performance on questions resolved before and after its training cutoff.
+- When comparing with the market, the market price must also be taken **at the cutoff**, or the baseline itself leaks. Current approach: from the Polymarket price-history API (`data-api.polymarket.com/v2/prices-history`), take the last complete price bucket before the cutoff; if that bucket crosses the cutoff, step back one bucket. When no price can be found it is left empty rather than filled with a price that might leak.
+- **The text check is off by default**: `--strict-text-guard` also drops documents from before the cutoff whose title reads like a result ("wins the", "confirmed that"). GDELT returns titles only, and the pattern also drops many harmless headlines, so it is off unless you want to be more conservative.
 
 ---
 
-## 5. 失败模式和处理方式
+## 4. Evaluation
 
-| Agent 可能悄悄出错的地方 | 处理 |
+- **Brier, not accuracy**: accuracy does not reward calibration; saying 51% and saying 99% count as equally "right". The Brier score is a strictly proper scoring rule: reporting your true belief is the only way to get the best score.
+- **Log loss as well**: it punishes overconfidence harder; being wrong at 99% is very costly. Read the two together.
+- **Murphy decomposition**: Brier ≈ reliability − resolution + uncertainty. It separates a model that is poorly calibrated (fixable after the fact) from one that cannot tell cases apart (the agent itself needs to change).
+- **Cross-fitted Platt scaling**: if Brier drops a lot after calibration, the problem is overconfidence rather than missing information. Cross-fitting is used because fitting and scoring on the same questions would be cheating.
+- **Three baselines**: coin flip (0.25), base rate, and the **market price at the cutoff** (`market_brier`, computed only on questions that have a price). Beating a coin flip is easy; getting close to the market is what matters. An LLM agent beating a liquid prediction market is hard.
+
+---
+
+## 5. Failure modes and handling
+
+| Where the agent can fail silently | Handling |
 |---|---|
-| 模型输出的 JSON 不合法 | 用 Pydantic 校验，把错误信息回传给模型重试，最多 2 次 |
-| 搜索什么都没搜到 | 照常预测，trace 里记证据数为 0，之后可以按证据数分桶分析 |
-| 429 限流或 5xx | 指数退避加抖动，遵守 Retry-After。400 和 401 直接失败，不重试 |
-| 单道题出异常 | 记录日志（带异常类型），跳过这道题，不让 500 道题的任务整个崩掉。summary 里报告 `failed_questions`。**如果全部失败就直接报错退出**，不产出一份空结果 |
-| 泄露的文档 | Guard 丢弃，trace 记录 `dropped_leaky_docs`，可以审计 |
-| 模型已经知道答案 | 记忆探测标记（声称记得就标记），不计入主分数 |
-| 缓存在线程池里失效 | SQLite 连接默认只能在创建它的线程里用。缓存和证据库都用 `check_same_thread=False` 并加锁。mock 模式不走缓存，测不出这个问题，所以单独加了多线程测试 |
-| 结果不可复现 | LLM 缓存（key 包含模型、prompt、temperature、seed），加上证据快照，再加 `--frozen` 纯回放 |
-| 新闻接口限速（GDELT 每 5 秒一次，连续调用直接 429） | 整个进程统一限速，加退避重试。仍然失败的题记为失败，不会在没有证据的情况下悄悄给出预测 |
-| 搜索窗口是闭区间，返回的全是压线的文档 | 实测一次查询的 25 条结果里 Guard 丢掉了 15 条。把查询的结束时间提前 1 秒后，Guard 全部保留 |
-| 成本统计漏掉某些调用 | 记忆探测的调用也计入每道题的 token 和成本，用预测模型的单价计算 |
-| 校准图和主分数用的题不一致 | 校准图只画计入主分数的题，被记忆探测剔除的题不画 |
-| 模型接口变化（当前的 Claude 模型不接受非默认的 temperature，默认开启思考） | 不发送 temperature，可复现性靠缓存保证。`max_tokens` 给思考留出空间。拒答和截断都算失败。不配置 fallback 模型，因为评测必须清楚每个数字是哪个模型给出的 |
-| 题目高度相关（同一事件下有几十个市场） | 同一事件默认只取成交量最大的那个市场（`--max-per-event`）。跨事件的相关性仍然存在 |
+| The model returns invalid JSON | Pydantic validation; the error is sent back to the model for a retry, at most twice |
+| Search returns nothing | Forecast as usual; the trace records zero evidence, so results can be bucketed by evidence count later |
+| 429 rate limits or 5xx | Exponential backoff with jitter, honouring Retry-After. 400 and 401 fail immediately without retrying |
+| One question throws | Log it (with the exception type) and skip it, so a 500-question run does not crash. The summary reports `failed_questions`. **If every question fails, exit with an error** instead of producing an empty result |
+| Leaked documents | Dropped by the Guard; the trace records `dropped_leaky_docs` for auditing |
+| The model already knows the answer | Flagged by the memorisation probe (any claimed recall) and excluded from the headline score |
+| Cache breaks in the thread pool | A SQLite connection can by default only be used on the thread that created it. The cache and the evidence store use `check_same_thread=False` with a lock. Mock mode bypasses the cache and cannot catch this, so there is a dedicated multi-threaded test |
+| Results not reproducible | LLM cache (key includes model, prompt, temperature, seed), plus evidence snapshots, plus `--frozen` pure replay |
+| News API rate limits (GDELT allows one request every 5 seconds; back-to-back calls get 429, and an IP can stay refused for a long time) | One rate limit for the whole process, plus backoff and retries. A question that still fails is recorded as failed, never silently forecast without evidence |
+| The search window is inclusive and returns only boundary documents | In one real query the Guard dropped 15 of 25 results. Ending the query one second before the cutoff lets the Guard keep them all |
+| Cost tracking misses some calls | The memorisation probe's tokens and cost count toward each question, at the forecast model's price |
+| Reliability plot and headline score use different questions | The plot only includes questions that count toward the headline score; memorised ones are left out |
+| Model API changes (current Claude models reject non-default temperature and think by default) | No temperature is sent; reproducibility comes from the cache. `max_tokens` leaves room for thinking. Refusals and truncation count as failures. No fallback model is configured, because an evaluation must know which model produced every number |
+| Highly correlated questions (dozens of markets under one event) | By default only the highest-volume market per event (`--max-per-event`). Correlation across events remains |
 
 ---
 
-## 6. 常见问题
+## 6. FAQ
 
-1. **怎么证明分数不是靠泄露得来的？** 靠三层防线，加上 trace 里的 `dropped_leaky_docs`、记忆探测剔除的题数，以及训练截止前后两组题的对比。
-2. **40 道题够吗？** 只看一个模型的分数不够，置信区间会很宽。但配对比较可以消掉题目难度的方差。所以要报告置信区间和 p 值，而不是一个孤立的数字。要扩大题量，加大 `--polymarket` 的数量就行。
-3. **成本怎么控制？** 研究和预测分开，用不同的模型；限制搜索轮数；用缓存；按 provider 限制并发；leaderboard 上报告每道题的成本。
-4. **多 agent 模拟怎么扩展？** 用同一套 LangGraph 节点，把 forecaster 换成多个代表不同利益相关方的 agent，共享同一份冻结的证据。可复现靠同样的缓存和快照机制，成本靠让小模型扮演大部分角色来控制。
-5. **线上怎么用？** 调 FastAPI 的 `/forecast`，每条预测带时间戳锁定写入 ledger，再提交到 git（commit 历史可以证明预测的时间），结算后用 `score_ledger` 打分。
+1. **How do you show the score is not from leakage?** The three layers of defence, plus `dropped_leaky_docs` in the trace, the number of questions excluded by the memorisation probe, and a comparison of questions resolved before and after the training cutoff.
+2. **Are 40 questions enough?** Not for a single model's score: the confidence interval is wide. A paired comparison removes the variance from question difficulty, though. So report confidence intervals and p-values, never a bare number. For more questions, raise `--polymarket`.
+3. **How is cost controlled?** Separate models for research and forecasting, a cap on search rounds, caching, per-provider concurrency limits, and cost per question on the leaderboard.
+4. **How would a multi-agent simulation work?** Same LangGraph nodes, with the forecaster replaced by several agents representing different stakeholders, all sharing the same frozen evidence. Reproducibility comes from the same cache and snapshots; cost is kept down by letting small models play most of the roles.
+5. **How is it used live?** Call the FastAPI `/forecast` endpoint; each forecast is timestamped into the ledger and committed to git (the commit history proves when it was made), then scored with `score_ledger` after resolution.
 
-**接下来可以做的**：按 cutoff 时刻取网页快照的检索；按领域分析（比如货币政策和地缘政治分开看）；把校准层独立出来；接入更多题源（比如 Metaculus）；多 agent 的利益相关方模拟。
+**Possible next steps**: retrieval from web snapshots taken at the cutoff; analysis by domain (e.g. monetary policy vs. geopolitics); a standalone calibration layer; more question sources (e.g. Metaculus); multi-agent stakeholder simulation.
 
 ---
 
-## 7. 实际结果
+## 7. Results
 
 ```bash
 python -m fbench.run_backtest --polymarket 60 --research-model claude-sonnet-5-5 --forecast-model claude-haiku-5-5 \
-    --model-cutoff <训练截止日期> --samples 3
+    --model-cutoff <training-cutoff-date> --samples 3
 python -m fbench.run_backtest --polymarket 60 --research-model claude-sonnet-5-5 --forecast-model qwen2.5:7b \
-    --model-cutoff <训练截止日期> --frozen
+    --model-cutoff <training-cutoff-date> --frozen
 python -m fbench.compare_runs runs/<a> runs/<b> > results.md
 
-# 对照组：同一个预测模型、同一批题，完全不搜索。和带证据那组的差距，就是证据的价值
+# Control arm: same forecast model, same questions, no search at all. The gap to the evidence run is what the evidence is worth
 python -m fbench.run_backtest --questions data/polymarket_resolved_after_2026-08-01.jsonl \
     --forecast-model claude-haiku-5-5 --forecast-price 0.1,0.5 --no-evidence
 ```
 
-第二次运行时保持研究模型不变，只换预测模型，并加上 `--frozen`。这样研究步骤全部走缓存，两个预测模型看到的证据完全相同。如果研究模型也换了，生成的查询就不同，`--frozen` 模式下没有快照的查询会返回空结果，两边的证据就不一样了。
+The second run keeps the research model and changes only the forecast model, with `--frozen`. Every research step then comes from the cache, so both forecast models see exactly the same evidence. If the research model changes too, the queries differ, and in `--frozen` mode a query without a snapshot returns nothing, so the evidence would differ.
 
-| 模型 | n | Brier [95% CI] | 校准后 | 每题成本 | 每题延迟 |
+| Model | n | Brier [95% CI] | After calibration | Cost per question | Latency per question |
 |---|---|---|---|---|---|
-| claude-haiku-5-5，无证据对照组（2026-12-01） | 40 | 0.291 [0.206, 0.387] | 未计算 | $0.0003 | 3.1 秒 |
-| 带证据的 agent | 未运行 | | | | |
+| claude-haiku-5-5, no-evidence control arm (2026-12-01) | 40 | 0.291 [0.206, 0.387] | not computed | $0.0003 | 3.1 s |
+| Agent with evidence | not run yet | | | | |
 
-参考：抛硬币 0.25，这批题的基准率基线 0.234。这批题是在加入市场价格之前取的，所以还没有市场基线。记忆探测中 40 道题全部回答 UNKNOWN。
+For reference: coin flip 0.25, base-rate baseline for this set 0.234. These questions were fetched before market prices were added, so there is no market baseline yet. The memorisation probe answered UNKNOWN on all 40.
 
-怎么理解：没有证据时，模型在训练截止之后的题目上并不比抛硬币好（置信区间包含 0.25）。它偏向判断"不会发生"：平均给出的概率是 0.39，而这批题有 62.5% 结算为 YES。错得最严重的是几道出乎意料的 YES。对照组本来就应该是这样，说明分数不是靠记忆得来的。40 道题彼此相关，每题只采样了一次，所以这个数字只能当作基线，不能当作结论。对应的运行记录在 `runs/20261201T004146-3a3a07/`。
+How to read it: without evidence, the model is no better than a coin flip on questions that resolved after its training cutoff (the confidence interval contains 0.25). It leans towards "won't happen": its mean probability was 0.39, while 62.5% of the questions resolved YES. Its worst misses are surprising YES outcomes. That is what a control arm should look like: the score does not come from memory. The 40 questions are correlated and each was sampled once, so this number is a baseline, not a conclusion. The run is in `runs/20261201T004146-3a3a07/`.
