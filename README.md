@@ -1,6 +1,6 @@
 # forecast-bench
 
-**Let LLM agents forecast real-world events, then let reality score them.** Fully open source: runs free on local models through Ollama, and natively supports **Claude (Anthropic API) and OpenAI**, as well as any OpenAI-compatible endpoint.
+**Let LLM agents forecast real-world events, then let reality score them.** Source available (no license is granted; all rights reserved). Runs free on local models through Ollama, and natively supports **Claude (Anthropic API) and OpenAI**, as well as any OpenAI-compatible endpoint.
 
 - Point-in-time retrieval: the agent only sees news published before the cutoff, with several layers of defence against leaking the future
 - A research agent and a forecast agent, orchestrated as a **LangGraph** state machine (plan → search loop → brief → forecast); every node's steps go into the trace
