@@ -113,11 +113,21 @@ The only real result so far is the **no-evidence control arm** (2026-12-01, run 
 
 How to read it: without evidence, the model is no better than a coin flip on questions that resolved after its training cutoff (the confidence interval contains 0.25). It leans towards "won't happen" (mean probability 0.39, while 62.5% of these questions resolved YES), and its worst misses are surprising YES outcomes. That is what a control arm should look like: the score does not come from memory. The 40 questions are correlated and each was sampled once, so this is a baseline, not a conclusion.
 
-The backtest with evidence has not completed yet (news API rate limits), so "how much is the evidence worth" is still open. Mock mode only checks the pipeline; its scores mean nothing.
+A first **pilot with evidence** ran on 2026-12-14 (run `20261214T033712-578476`): `claude-sonnet-5-5` for research, `claude-haiku-5-5` for the forecast, on 5 questions with the market price at the cutoff (`data/polymarket_5_with_market_price.jsonl`). Only **2 of 5** completed; the other 3 were recorded as failed because GDELT kept answering 429. On the 2 that completed:
+
+| Question (resolved NO) | Agent with evidence | No-evidence control | Market at cutoff |
+|---|---|---|---|
+| Flávio Bolsonaro wins the 2026 Brazilian presidential election | 0.45 | 0.30 | 0.787 |
+| No change in Fed rates after the September 2026 meeting | 0.75 | 0.50 | 0.455 |
+| Brier on these 2 | 0.383 | 0.170 | 0.413 |
+
+The guard dropped 47 documents dated at or after the cutoff; the memorisation probe answered UNKNOWN on both. Cost was about $0.015 per question with nothing cached (research on Sonnet is most of it) and 13.5 s per question excluding news-search waits, so 40 questions would cost roughly $0.60. Two questions say nothing about whether evidence helps: on the Fed question the evidence pushed the agent the wrong way, on the election question it stayed closer to the right answer than the market. The pipeline works end to end with a real model; the result is still open.
+
+Mock mode only checks the pipeline; its scores mean nothing.
 
 ## Roadmap
 
-- [ ] First real backtest with evidence, results published (including the questions it gets badly wrong): the no-evidence control arm is done, the evidence run is not
+- [ ] First real backtest with evidence, results published (including the questions it gets badly wrong): control arm done (40 questions), evidence pilot done on 2 of 5 questions; the full run is waiting on news-search rate limits
 - [x] Control arm: same model, same questions, no evidence (`--no-evidence`)
 - [x] De-correlated question set: by default only the highest-volume market per event (`--max-per-event`)
 - [x] Polymarket price at the cutoff (`market_prob_at_cutoff`) as the market baseline; `--no-market-price` turns it off
