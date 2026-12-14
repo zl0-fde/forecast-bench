@@ -1,0 +1,7 @@
+pydantic>=2.6
+requests>=2.31
+matplotlib>=3.8
+fastapi>=0.110
+uvicorn>=0.29
+pytest>=8
+langgraph>=1.0

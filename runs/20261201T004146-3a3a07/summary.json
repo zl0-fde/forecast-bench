@@ -1,0 +1,44 @@
+{
+  "n": 40,
+  "excluded_memorized": 0,
+  "brier": 0.291435025,
+  "log_loss": 0.9362199505919602,
+  "ece": 0.303975,
+  "baseline_coinflip_brier": 0.25,
+  "baseline_base_rate_brier": 0.234375,
+  "leaky_docs_dropped": 0,
+  "mean_latency_s": 3.0749822556972504,
+  "total_cost_usd": 0.010808,
+  "brier_ci95": [
+    0.2056594625,
+    0.38697414937499997
+  ],
+  "brier_decomposition": {
+    "reliability": 0.11410241944444444,
+    "resolution": 0.053402777777777785,
+    "uncertainty": 0.234375
+  },
+  "run_id": "20261201T004146-3a3a07",
+  "model_id": "claude-haiku-5-5@no-evidence",
+  "failed_questions": 0,
+  "config": {
+    "questions": "data\\polymarket_resolved_after_2026-08-01.jsonl",
+    "polymarket": null,
+    "mock": false,
+    "research_model": "qwen2.5:7b",
+    "forecast_model": "claude-haiku-5-5",
+    "provider": "",
+    "research_price": "0,0",
+    "forecast_price": "0.1,0.5",
+    "model_cutoff": "2026-08-01",
+    "workers": 4,
+    "samples": 1,
+    "mock_skill": 0.6,
+    "frozen": false,
+    "no_evidence": true,
+    "max_per_event": 1,
+    "out": "runs"
+  },
+  "cache_hits": 6,
+  "cache_misses": 75
+}

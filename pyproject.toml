@@ -1,0 +1,17 @@
+[project]
+name = "forecast-bench"
+version = "0.2.0"
+description = "Backtest LLM forecasting agents against resolved real-world questions, without look-ahead leakage."
+requires-python = ">=3.10"
+license = { text = "MIT" }
+
+[tool.ruff]
+line-length = 130
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501", "E701", "E702"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
