@@ -20,11 +20,13 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
 from fbench.agents import OpenForecaster
+from fbench.env import load_env
 from fbench.llm import LLMClient
 from fbench.llm_cache import LLMCache
 from fbench.retrieval import EvidenceStore, PointInTimeSearch
 from fbench.schema import Question
 
+load_env()                                       # before any setting below is read
 FORECAST_MODEL = os.getenv("FORECAST_MODEL", "qwen2.5:7b")
 RESEARCH_MODEL = os.getenv("RESEARCH_MODEL", FORECAST_MODEL)
 PROVIDER = os.getenv("LLM_PROVIDER", "")         # "" = auto-detect from the model name

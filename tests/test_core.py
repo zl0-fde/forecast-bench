@@ -261,3 +261,26 @@ def test_strict_text_guard_is_opt_in():
     assert len(PointInTimeSearch(CUT, offline_docs=[doc]).search("smith")) == 1
     strict = PointInTimeSearch(CUT, offline_docs=[doc], strict_text_check=True)
     assert strict.search("smith") == [] and strict.guard.dropped == 1
+
+
+def test_env_file_is_loaded_and_wins_over_the_environment(tmp_path, monkeypatch):
+    import os
+
+    from fbench.env import load_env, parse_env
+    assert parse_env('# c\nA=1\nexport B="two"\nC=\nD = \'x y\'\nbad line') == {"A": "1", "B": "two", "D": "x y"}
+    f = tmp_path / ".env"
+    f.write_text("GDELT_MIN_INTERVAL=2\nANTHROPIC_EFFORT=\n", encoding="utf-8")
+    monkeypatch.setenv("GDELT_MIN_INTERVAL", "9")
+    monkeypatch.setenv("ANTHROPIC_EFFORT", "high")
+    assert load_env(f) == ["GDELT_MIN_INTERVAL"]
+    assert os.environ["GDELT_MIN_INTERVAL"] == "2"          # .env wins
+    assert os.environ["ANTHROPIC_EFFORT"] == "high"          # empty value in .env leaves it alone
+    assert load_env(tmp_path / "missing.env") == []
+
+
+def test_settings_are_read_when_used_not_at_import(monkeypatch):
+    from fbench.llm import LLMClient
+    from fbench.retrieval import _min_interval
+    monkeypatch.setenv("ANTHROPIC_EFFORT", "medium")
+    monkeypatch.setenv("GDELT_MIN_INTERVAL", "3")
+    assert LLMClient(model="claude-haiku-5-5").effort == "medium" and _min_interval() == 3.0

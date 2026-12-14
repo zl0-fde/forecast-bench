@@ -60,7 +60,7 @@ python -m fbench.run_backtest --polymarket 30 \
   --model-cutoff 2024-09-01          # 只保留模型训练截止日期之后才结算的问题
 
 # 3) Claude / OpenAI（根据模型名自动识别 provider，--provider 可手动指定）
-export ANTHROPIC_API_KEY=...        # 或 OPENAI_API_KEY=...
+cp .env.example .env                # 在 .env 里填 ANTHROPIC_API_KEY 或 OPENAI_API_KEY（.env 不会被提交）
 python -m fbench.run_backtest --polymarket 30 \
   --research-model claude-sonnet-5-5 --forecast-model claude-haiku-5-5 \
   --research-price 2,10 --forecast-price 0.1,0.5 --model-cutoff <模型训练截止日期>
@@ -68,7 +68,7 @@ python -m fbench.run_backtest --polymarket 30 \
 # 价格参数只用于在 summary 里统计成本，请按官网当前定价填写
 
 # 4) 其他 OpenAI 兼容服务（OpenRouter 免费模型 / Groq / DeepSeek / vLLM）
-export LLM_BASE_URL=https://openrouter.ai/api/v1 LLM_API_KEY=sk-...
+# 在 .env 里填 LLM_BASE_URL=https://openrouter.ai/api/v1 和 LLM_API_KEY
 python -m fbench.run_backtest --polymarket 30 --research-model <model> --forecast-model <model>
 
 # 5) 多模型对比（置信区间 + 配对检验）

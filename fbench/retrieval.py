@@ -21,7 +21,12 @@ import requests
 from .schema import Evidence
 
 GDELT_URL = "https://api.gdeltproject.org/api/v2/doc/doc"
-GDELT_MIN_INTERVAL = float(os.getenv("GDELT_MIN_INTERVAL", "6"))   # seconds; GDELT allows one request every 5
+GDELT_MIN_INTERVAL = 6.0     # seconds; GDELT allows one request every 5. Env GDELT_MIN_INTERVAL overrides it
+
+
+def _min_interval() -> float:
+    """Read at call time, so a value from .env applies."""
+    return float(os.getenv("GDELT_MIN_INTERVAL") or GDELT_MIN_INTERVAL)
 log = logging.getLogger("fbench.retrieval")
 _gdelt_lock = threading.Lock()
 _gdelt_last = 0.0
@@ -38,7 +43,7 @@ def _gdelt_get(params: dict, attempts: int = 5) -> requests.Response:
     delay, status = 10.0, 0
     for attempt in range(attempts):
         with _gdelt_lock:
-            wait = GDELT_MIN_INTERVAL - (time.monotonic() - _gdelt_last)
+            wait = _min_interval() - (time.monotonic() - _gdelt_last)
             if wait > 0:
                 time.sleep(wait)
             resp = requests.get(GDELT_URL, params=params, timeout=30)

@@ -21,7 +21,7 @@ import random
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import requests
 from pydantic import BaseModel, ValidationError
@@ -75,9 +75,10 @@ class LLMClient:
     cache: LLMCache | None = None
     timeout: int = 120
     max_tokens: int = 2048
-    effort: str = os.getenv("ANTHROPIC_EFFORT", "low")   # Claude only: thinking depth, and so output cost
+    # read when the client is created, not at import, so settings from .env apply
+    effort: str = field(default_factory=lambda: os.getenv("ANTHROPIC_EFFORT", "low"))  # Claude only: thinking depth
     max_retries: int = 5
-    max_concurrency: int = int(os.getenv("LLM_MAX_CONCURRENCY", "4"))
+    max_concurrency: int = field(default_factory=lambda: int(os.getenv("LLM_MAX_CONCURRENCY", "4")))
 
     def __post_init__(self):
         self.provider = self.provider or detect_provider(self.model)

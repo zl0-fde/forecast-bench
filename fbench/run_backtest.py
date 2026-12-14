@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .agents import MockForecaster, NoEvidenceForecaster, OpenForecaster
+from .env import load_env
 from .evaluate import bootstrap_ci, brier_decomposition, plot_reliability, summarize
 from .leakage import probe_answer
 from .llm import LLMClient
@@ -94,6 +95,8 @@ def main() -> None:
     ap.add_argument("--out", default="runs")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format='{"ts":"%(asctime)s","lvl":"%(levelname)s","src":"%(name)s","msg":"%(message)s"}')
+    if loaded := load_env():                     # names only; values are never logged
+        log.info("loaded from .env: %s", ", ".join(loaded))
 
     model_cutoff = datetime.fromisoformat(args.model_cutoff).replace(tzinfo=timezone.utc) if args.model_cutoff else None
     qs = (load_jsonl(args.questions) if args.questions
