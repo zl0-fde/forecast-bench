@@ -122,7 +122,3 @@ curl -X POST localhost:8000/forecast -H 'content-type: application/json' -d '{"t
 - [ ] 多模型排行榜：Brier、成本、延迟（Claude / OpenAI / Qwen / Llama / DeepSeek）
 - [ ] 定时任务每周对未结算问题锁定预测（`score_ledger` 已实现打分）
 - [ ] OpenTelemetry 导出到 Langfuse / Phoenix（都是开源可自托管）
-
-## License
-
-MIT
