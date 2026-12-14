@@ -104,10 +104,10 @@ The second run keeps the research model and changes only the forecast model, wit
 | Model | n | Brier [95% CI] | After calibration | Cost per question | Latency per question |
 |---|---|---|---|---|---|
 | claude-haiku-5-5, no-evidence control arm (2026-12-01) | 40 | 0.291 [0.206, 0.387] | not computed | $0.0003 | 3.1 s |
-| claude-sonnet-5-5 research + claude-haiku-5-5 forecast, with evidence, pilot (2026-12-14) | 2 of 5 (3 failed on news rate limits) | 0.383 (too few questions for a CI) | not computed | $0.015 | 13.5 s plus news-search waits |
+| claude-sonnet-5-5 research + claude-haiku-5-5 forecast, with evidence, pilot (2026-12-14) | 5 | 0.177 [0.040, 0.386] | not computed | $0.014 | about 13 s plus news-search waits |
 
 For reference: coin flip 0.25, base-rate baseline for this set 0.234. These questions were fetched before market prices were added, so there is no market baseline yet. The memorisation probe answered UNKNOWN on all 40.
 
-The evidence pilot is in `runs/20261214T033712-578476/`. On its 2 completed questions the no-evidence control scored 0.170 and the market at the cutoff 0.413, against 0.383 for the agent with evidence; with 2 questions this shows the pipeline working with a real model, not whether evidence helps.
+The evidence pilot is in `runs/20261214T053210-c0b6c6/` (its own cost and latency fields show only the last pass; the earlier passes were served from the cache). On its 5 questions the no-evidence control scored 0.103 and the market at the cutoff 0.171, against 0.177 for the agent with evidence. Five correlated questions show the pipeline working with a real model; they do not show whether evidence helps.
 
 How to read the control arm: without evidence, the model is no better than a coin flip on questions that resolved after its training cutoff (the confidence interval contains 0.25). It leans towards "won't happen": its mean probability was 0.39, while 62.5% of the questions resolved YES. Its worst misses are surprising YES outcomes. That is what a control arm should look like: the score does not come from memory. The 40 questions are correlated and each was sampled once, so this number is a baseline, not a conclusion. The run is in `runs/20261201T004146-3a3a07/`.
