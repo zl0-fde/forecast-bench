@@ -126,7 +126,3 @@ The backtest with evidence has not completed yet (news API rate limits), so "how
 - [ ] Weekly scheduled job that locks forecasts on open questions (`score_ledger` already scores them)
 - [ ] OpenTelemetry export to Langfuse / Phoenix (both open source and self-hostable)
 - [ ] A second news source as a fallback when GDELT is rate-limited
-
-## License
-
-MIT. See [LICENSE](LICENSE).
